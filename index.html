@@ -517,7 +517,7 @@
 //  2. In Supabase: Project Settings > API (or "Connect"). Copy the "Project URL" and the
 //     "anon public" key (NOT the service_role / secret key) and paste them between the quotes.
 // =====================================================================
-const SUPABASE_URL = 'https://gxbxjqwymdljhyuxqhcb.supabase.co/rest/v1/';
+const SUPABASE_URL = 'https://gxbxjqwymdljhyuxqhcb.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd4YnhqcXd5bWRsamh5dXhxaGNiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzMDQwMjQsImV4cCI6MjExMTg4MDAyNH0.ikJP_CFbdGBQ_dAW6Zzj_vY9OAz7SNrJdqAmXZlmOqE';
 const NET = { id: Math.random().toString(36).slice(2, 10), role: null, code: '', ch: null, sb: null, on: false, peer: null, peerId: null, ev: [], sendT: 0, mirror: false, applying: false, lastSnap: 0 };
 let NET_NID = 0;
@@ -7183,16 +7183,21 @@ async function coopConnect(role, code) {
   coopLeave(true);
   coopStatus('Connecting…');
   try { await loadSupabase(); } catch (e) { coopStatus('Could not reach Supabase. Check your internet connection.'); return; }
-  NET.sb = NET.sb || window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { realtime: { params: { eventsPerSecond: 30 } } });
+  const ref = (String(SUPABASE_URL).trim().match(/([a-z0-9]{12,})\.supabase\.(co|in)/i) || String(SUPABASE_URL).trim().match(/^([a-z0-9]{15,30})$/i) || [])[1];
+  const url = ref ? 'https://' + ref.toLowerCase() + '.supabase.co' : String(SUPABASE_URL).trim(), key = String(SUPABASE_ANON_KEY).trim().replace(/^['"\s]+|['"\s]+$/g, '');   // forgiving: fixes https:abc, missing https, /rest/v1 on the end, stray quotes
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) { coopStatus('The Supabase URL looks wrong. It should look like https://abcdxyz.supabase.co (yours starts: ' + url.slice(0, 32) + ')'); return; }
+  if (/^eyJ/.test(key) && key.split('.').length !== 3) { coopStatus('The anon key is only partly pasted. It should have 3 parts separated by dots (eyJ….eyJ….xxxx). Copy it again with the copy button.'); return; }
+  if (/service_role|sb_secret_/.test(key) || (/^eyJ/.test(key) && /service_role/.test(atob(key.split('.')[1] || '').replace(/[^a-z_]/g, '')))) { coopStatus('That is the secret service_role key. Use the anon public key instead, and keep the secret one private.'); return; }
+  try { NET.sb = NET.sb || window.supabase.createClient(url, key, { realtime: { params: { eventsPerSecond: 30 } } }); } catch (e) { coopStatus('Supabase rejected the URL or key: ' + (e.message || e)); return; }
   NET.role = role; NET.code = code; NET.peer = null; NET.peerId = null; NET.ev = []; NET.on = false;
   const ch = NET.sb.channel('exodus-' + code, { config: { broadcast: { self: false, ack: false }, presence: { key: NET.id } } });
   NET.ch = ch;
   ch.on('broadcast', { event: 'm' }, ({ payload }) => { try { coopRecv(payload); } catch (e) { console.warn(e); } });
   ch.on('presence', { event: 'sync' }, () => coopPresence());
-  ch.subscribe(async st => {
+  ch.subscribe(async (st, err) => {
     if (NET.ch !== ch) return;
     if (st === 'SUBSCRIBED') { NET.on = true; await ch.track({ role, at: Date.now() }); coopPresence(); }
-    else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') coopStatus('Connection failed. In Supabase, check Realtime is on and the URL and key are right.');
+    else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') coopStatus('Connection failed (' + st + (err && err.message ? ': ' + err.message : '') + '). Check the anon key is pasted whole, and that Realtime public access is on in Supabase.');
   });
   coopUI();
 }
